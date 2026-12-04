@@ -469,6 +469,23 @@ describe("paginating adapters: partial lists are returned, not thrown", () => {
     expect(out[0].postedAt?.toISOString()).toBe("2026-10-01T00:00:00.000Z");
   });
 
+  it("jsonlist: a board embedded as JSON inside an HTML page (hms.co.il), with a property list flattened and region codes mapped", async () => {
+    const { jsonlist } = await import("@/app/lib/scout/adapters/jsonlist");
+    const board = { SearchEngineResult: { Results: [
+      { JobTitle: "מפתח/ת אוטומציה לארגון ממשלתי", JobId: 5849, Description: "<p>פיתוח אוטומציה ב־Playwright</p>", Requirements: "<ul><li>ניסיון ב־Playwright</li></ul>", ExtendedProperties: [{ PropertyName: "JobRegion", Value: "2" }, { PropertyName: "Hybrid", Value: "true" }] },
+      { JobTitle: "", JobId: 1, Description: "", Requirements: "", ExtendedProperties: [] },
+    ] } };
+    stubFetch({ "hms.co.il/jobs": { body: `<html><body><div id="jobs"><div><div><pre>${JSON.stringify(board).replace(/</g, "&lt;")}</pre></div></div></div></body></html>` } });
+    const out = await jsonlist("https://hms.co.il/jobs/", JSON.stringify({ htmlSelector: "#jobs pre", items: "SearchEngineResult.Results", id: "JobId", title: "JobTitle", pairs: { field: "ExtendedProperties", name: "PropertyName", value: "Value", into: "props" }, location: "props.JobRegion", locationMap: { "1": "גוש דן", "2": "ירושלים והסביבה" }, country: "Israel", description: ["Description", "Requirements"], link: "https://hms.co.il/jobs/?search=JB-{JobId}", company: "hms" }));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ sourceJobId: "5849", title: "מפתח/ת אוטומציה לארגון ממשלתי", company: "hms", country: "Israel", applyUrl: "https://hms.co.il/jobs/?search=JB-5849" });
+    expect(out[0].city).toBe("ירושלים והסביבה");
+    expect(out[0].description).toContain("Playwright");
+    // A page without the element, or with something that is not JSON, is an error (not an empty board that would retire every posting).
+    stubFetch({ "hms.co.il/jobs": { body: "<html><body>maintenance</body></html>" } });
+    await expect(jsonlist("https://hms.co.il/jobs/", JSON.stringify({ htmlSelector: "#jobs pre", link: "x" }))).rejects.toThrow(/nothing under/);
+  });
+
   it("html: link \"self\" takes the card's own href, link \"page\" keys a job to the listing URL plus its title", async () => {
     const { html } = await import("@/app/lib/scout/adapters/html");
     stubFetch({
